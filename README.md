@@ -7,7 +7,7 @@ A small web app that replaces `crontab` + `curl` shell scripts. You define cron 
 - Standard 5-field cron expressions with a timezone for each job, plus a live "next runs" preview. To build or check an expression, use [crontab.guru](https://crontab.guru/#30_23_*_*_*); for example, `30 23 * * *` runs every day at 23:30.
 - Run history for each job (succeeded, failed, or skipped) with the provider HTTP status and message
 - Tokens are read from environment variables and never stored in the database
-- Login, CSRF protection, and HttpOnly session cookies
+- Local username/password login or Azure Container Apps Entra ID authentication, with CSRF protection and HttpOnly session cookies
 - Can run as several instances against one shared database; scheduled occurrences are claimed with a conditional database update
 
 ## Setup
@@ -20,7 +20,11 @@ pip install -r requirements.txt
 cp .env.example .env        # Windows: copy .env.example .env
 ```
 
-Edit `.env` and set `SECRET_KEY` and `ADMIN_PASSWORD`, plus the token for each provider you intend to use. Supply the same required token variables to every instance that may dispatch jobs, including UI-only instances used for **Run now**.
+Edit `.env` and set `SECRET_KEY` and the token for each provider you intend to use. With the default `AUTH_MODE=local`, also set `ADMIN_PASSWORD`. For an Azure Container Apps deployment using Entra ID, set `AUTH_MODE=entra`, enable Container Apps Authentication with Microsoft Entra ID and **Require authentication**, and set `SECURE_COOKIES=true`; `ADMIN_PASSWORD` is not used in this mode. Supply the same required provider token variables to every instance that may dispatch jobs, including UI-only instances used for **Run now**.
+
+In Entra-only mode, the app uses the authenticated principal supplied by Azure Container Apps and redirects sign-in and sign-out through its `/.auth` endpoints. Restrict access by requiring assignment to the Entra enterprise application and assigning only the intended users or security group. All authorized users can manage and run every job; the app does not currently have per-user roles.
+
+For the complete Azure setup, including Container Apps Authentication, enterprise application group assignment, APIM routing, and verification, see the [Entra ID SSO deployment guide](./Entra-authentication.md).
 
 ### GitHub Actions
 
@@ -124,6 +128,7 @@ Then run `sudo systemctl enable --now cronweb`.
 
 ## Security notes
 - Serve the app behind HTTPS, using a reverse proxy such as nginx, IIS, or Caddy, and set `SECURE_COOKIES=true`.
+- For Azure Container Apps Entra ID authentication, set `AUTH_MODE=entra` and configure the Container App to require authentication. Do not expose the app through another route that bypasses Container Apps Authentication.
 - GitHub jobs can reference only environment variables whose names start with `GITHUB_TOKEN`; Azure DevOps jobs can reference only names starting with `AZURE_DEVOPS_PAT`.
 - Workflow inputs and pipeline template parameters are stored in the database; keep secrets in the provider's secret store, not in those fields.
 - Anyone who can log in can trigger workflows or pipelines, so share the login only with trusted users or limit access with a VPN or an IP allow-list.

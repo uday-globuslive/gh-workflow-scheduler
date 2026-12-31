@@ -15,8 +15,9 @@ def _bool(value: str | None, default: bool) -> bool:
 @dataclass
 class Config:
     secret_key: str
-    admin_username: str
-    admin_password: str
+    admin_username: str = "admin"
+    admin_password: str = ""
+    auth_mode: str = "local"
     database_url: str = "sqlite:///cronweb.db"
     github_api_url: str = "https://api.github.com"
     default_timezone: str = "UTC"
@@ -31,13 +32,20 @@ class Config:
     @classmethod
     def from_env(cls) -> "Config":
         load_dotenv()
-        missing = [k for k in ("SECRET_KEY", "ADMIN_PASSWORD") if not os.environ.get(k)]
+        auth_mode = os.environ.get("AUTH_MODE", "local").strip().lower()
+        if auth_mode not in ("local", "entra"):
+            raise RuntimeError("AUTH_MODE must be 'local' or 'entra'.")
+
+        missing = [] if os.environ.get("SECRET_KEY") else ["SECRET_KEY"]
+        if auth_mode == "local" and not os.environ.get("ADMIN_PASSWORD"):
+            missing.append("ADMIN_PASSWORD")
         if missing:
             raise RuntimeError(f"Missing required environment variables: {', '.join(missing)}")
         return cls(
             secret_key=os.environ["SECRET_KEY"],
             admin_username=os.environ.get("ADMIN_USERNAME", "admin"),
-            admin_password=os.environ["ADMIN_PASSWORD"],
+            admin_password=os.environ.get("ADMIN_PASSWORD", ""),
+            auth_mode=auth_mode,
             database_url=os.environ.get("DATABASE_URL", cls.database_url),
             github_api_url=os.environ.get("GITHUB_API_URL", cls.github_api_url),
             default_timezone=os.environ.get("DEFAULT_TIMEZONE", cls.default_timezone),

@@ -7,6 +7,7 @@ import secrets
 import unicodedata
 from functools import wraps
 from typing import Tuple
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, available_timezones
 
 from croniter import croniter
@@ -41,6 +42,26 @@ def _ctx():
     return current_app.extensions["cronweb"]
 
 
+def _current_user():
+    cfg = _ctx().config
+    if cfg.auth_mode == "entra":
+        principal_id = request.headers.get("X-MS-CLIENT-PRINCIPAL-ID", "").strip()
+        if not principal_id:
+            return None
+        return request.headers.get("X-MS-CLIENT-PRINCIPAL-NAME", "").strip() or principal_id
+    return session.get("user")
+
+
+def _local_redirect_target(target: str) -> str:
+    if not target.startswith("/") or target.startswith("//"):
+        return url_for("web.index")
+    return target
+
+
+def _entra_login_url(target: str) -> str:
+    return "/.auth/login/aad?" + urlencode({"post_login_redirect_uri": _local_redirect_target(target)})
+
+
 @bp.before_app_request
 def _csrf_protect():
     if request.method == "POST":
@@ -54,13 +75,16 @@ def _csrf_protect():
 def _inject():
     if "csrf_token" not in session:
         session["csrf_token"] = secrets.token_urlsafe(32)
-    return {"csrf_token": session["csrf_token"], "current_user": session.get("user")}
+    return {"csrf_token": session["csrf_token"], "current_user": _current_user()}
 
 
 def login_required(view):
     @wraps(view)
     def wrapper(*args, **kwargs):
-        if not session.get("user"):
+        if not _current_user():
+            if _ctx().config.auth_mode == "entra":
+                target = request.path if request.method == "GET" else url_for("web.index")
+                return redirect(_entra_login_url(target))
             return redirect(url_for("web.login", next=request.path))
         return view(*args, **kwargs)
 
@@ -166,6 +190,12 @@ def _parse_job_form(form) -> Tuple[dict, list]:
 
 @bp.route("/login", methods=["GET", "POST"])
 def login():
+    if _ctx().config.auth_mode == "entra":
+        target = _local_redirect_target(request.args.get("next", ""))
+        if _current_user():
+            return redirect(target)
+        return redirect(_entra_login_url(target))
+
     if request.method == "POST":
         cfg = _ctx().config
         user_ok = hmac.compare_digest(request.form.get("username", ""), cfg.admin_username)
@@ -185,6 +215,8 @@ def login():
 @bp.post("/logout")
 def logout():
     session.clear()
+    if _ctx().config.auth_mode == "entra":
+        return redirect("/.auth/logout?" + urlencode({"post_logout_redirect_uri": url_for("web.index")}))
     return redirect(url_for("web.login"))
 
 

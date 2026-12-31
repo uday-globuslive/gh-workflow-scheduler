@@ -200,8 +200,7 @@ az containerapp create \
   --max-replicas 1 \
   --env-vars \
     SECRET_KEY="replace-with-secure-random-string" \
-    ADMIN_USERNAME="admin" \
-    ADMIN_PASSWORD="admin123" \
+    AUTH_MODE="entra" \
     GITHUB_TOKEN="xxxxxxxx" \
     AZURE_DEVOPS_PAT="xxxxxxxx" \
     DATABASE_URL="postgresql+psycopg://cronadmin:PASSWORD@cronweb-postgres.postgres.database.azure.com:5432/cronweb?sslmode=require" \
@@ -211,8 +210,10 @@ az containerapp create \
     SCHEDULER_ENABLED="true" \
     TICK_SECONDS="15" \
     MISFIRE_GRACE_SECONDS="3600" \
-    SECURE_COOKIES="false"
+    SECURE_COOKIES="true"
 ```
+
+Configure **Authentication** on the Container App with Microsoft Entra ID, set unauthenticated browser requests to redirect to Entra ID, and require authentication. In the corresponding Entra enterprise application, set **Assignment required?** to **Yes** and assign only the users or security group that should manage jobs. Register the authentication callback URI for the public hostname users access, including `/.auth/login/aad/callback`. If APIM is in front, forward `/.auth/*` paths to Container Apps and use the APIM hostname for the callback URI. With `AUTH_MODE=entra`, the app uses the identity supplied by Container Apps Authentication; do not configure `ADMIN_PASSWORD`.
 
 ---
 

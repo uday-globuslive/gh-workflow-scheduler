@@ -108,6 +108,83 @@ def test_web_requires_login(app):
     assert client.get("/healthz").status_code == 200
 
 
+def test_entra_mode_uses_container_app_identity_without_local_password(tmp_path):
+    cfg = Config(
+        secret_key="test",
+        auth_mode="entra",
+        database_url=f"sqlite:///{tmp_path / 'entra.db'}",
+    )
+    client = create_app(cfg, start_scheduler=False).test_client()
+
+    anonymous = client.get("/")
+    assert anonymous.status_code == 302
+    assert anonymous.headers["Location"] == (
+        "/.auth/login/aad?post_login_redirect_uri=%2F"
+    )
+
+    with client.session_transaction() as session:
+        csrf_token = session["csrf_token"] = "entra-test-csrf"
+    password_login = client.post(
+        "/login",
+        data={"username": "admin", "password": "anything", "csrf_token": csrf_token},
+    )
+    assert password_login.status_code == 302
+    assert password_login.headers["Location"] == (
+        "/.auth/login/aad?post_login_redirect_uri=%2F"
+    )
+
+    headers = {
+        "X-MS-CLIENT-PRINCIPAL-ID": "entra-user-id",
+        "X-MS-CLIENT-PRINCIPAL-NAME": "user@example.com",
+    }
+    assert client.get("/", headers=headers).status_code == 200
+    assert client.get("/login", headers=headers).headers["Location"] == "/"
+
+    login_response = client.post(
+        "/login",
+        data={"username": "admin", "password": "anything", "csrf_token": csrf_token},
+        headers=headers,
+    )
+    assert login_response.status_code == 302
+    assert login_response.headers["Location"] == "/"
+
+    with client.session_transaction() as session:
+        assert "user" not in session
+
+
+def test_config_does_not_require_admin_password_for_entra(monkeypatch):
+    monkeypatch.setattr("cronweb.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("SECRET_KEY", "test-secret")
+    monkeypatch.setenv("AUTH_MODE", "entra")
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+
+    cfg = Config.from_env()
+
+    assert cfg.auth_mode == "entra"
+    assert cfg.admin_password == ""
+
+
+def test_entra_mode_logout_clears_container_apps_session(tmp_path):
+    cfg = Config(
+        secret_key="test",
+        auth_mode="entra",
+        database_url=f"sqlite:///{tmp_path / 'entra-logout.db'}",
+    )
+    client = create_app(cfg, start_scheduler=False).test_client()
+    client.get("/", headers={
+        "X-MS-CLIENT-PRINCIPAL-ID": "entra-user-id",
+        "X-MS-CLIENT-PRINCIPAL-NAME": "user@example.com",
+    })
+    with client.session_transaction() as session:
+        csrf_token = session["csrf_token"]
+
+    response = client.post("/logout", data={"csrf_token": csrf_token})
+    assert response.status_code == 302
+    assert response.headers["Location"] == (
+        "/.auth/logout?post_logout_redirect_uri=%2F"
+    )
+
+
 def test_post_without_csrf_rejected(app):
     client = app.test_client()
     assert client.post("/login", data={"username": "admin", "password": "pw"}).status_code == 400
